@@ -13,7 +13,7 @@
  * DEFINES
  ****************************************************************************************
  */
-//#define SUPPORT_HEARTBEAT
+#define SUPPORT_HEARTBEAT
 //#define SPP_DEBUG_MODE
 
 #define spp_sprintf(s,...)         sprintf((char*)(s), ##__VA_ARGS__)

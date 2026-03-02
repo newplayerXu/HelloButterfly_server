@@ -22,11 +22,10 @@
 #include "ble_spp_server_demo.h"
 #include "esp_gatt_common_api.h"
 
-#include "hal/rmt_types.h"
-#include "driver/rmt_rx.h"
-#include "driver/rmt_encoder.h"
-
-
+// #include "hal/rmt_types.h"
+// #include "driver/rmt_rx.h"
+// #include "driver/rmt_encoder.h"
+#include "rc.h"
 
 #define GATTS_TABLE_TAG "GATTS_SPP_DEMO"
 
@@ -123,6 +122,16 @@ static spp_receive_data_buff_t SppRecvDataBuff = {
     .node_num = 0,
     .buff_size = 0,
     .first_node = NULL};
+
+static rc_t rc_cfg = {
+    .channel = 4,
+    .gpio_num = 36,          // ESP32-S3 GPIO36 用作 PPM 输入
+    .clock_div = 20,         // 4 MHz 分辨率，提升采样精度
+    .mem_block_num = 1,
+    .ticks_thresh = 0,
+    .idle_threshold = 1000, // 约 帧间隔，防止帧被截断
+
+};
 
 static void gatts_profile_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param);
 
@@ -325,6 +334,24 @@ static void print_write_buffer(void)
     }
 }
 
+static void rc_rx_task(void *arg)
+{
+    ESP_ERROR_CHECK(rc_start(&rc_cfg));
+    vTaskDelete(NULL);
+}
+
+static void rc_task(void *arg)
+{
+    ESP_ERROR_CHECK(rc_init(&rc_cfg));
+    xTaskCreate(rc_rx_task, "rc_rx_task", 4096, NULL, 9, NULL);
+
+    for (;;)
+    {
+        ESP_LOGI(GATTS_TABLE_TAG, "RC values: %d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30);
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+}
+
 void uart_task(void *pvParameters)
 {
     uart_event_t event;
@@ -456,14 +483,15 @@ void spp_heartbeat_task(void *arg)
             while (1)
             {
                 heartbeat_count_num++;
-                vTaskDelay(5000 / portTICK_PERIOD_MS);
+                vTaskDelay(500 / portTICK_PERIOD_MS);
                 if ((heartbeat_count_num > 3) && (is_connected))
                 {
-                    esp_ble_gap_disconnect(spp_remote_bda);
+                    // esp_ble_gap_disconnect(spp_remote_bda);
                 }
                 if (is_connected && enable_heart_ntf)
                 {
                     esp_ble_gatts_send_indicate(spp_gatts_if, spp_conn_id, spp_handle_table[SPP_IDX_SPP_HEARTBEAT_VAL], sizeof(heartbeat_s), heartbeat_s, false);
+                                    
                 }
                 else if (!is_connected)
                 {
@@ -500,7 +528,7 @@ static void spp_task_init(void)
 
 #ifdef SUPPORT_HEARTBEAT
     cmd_heartbeat_queue = xQueueCreate(10, sizeof(uint32_t));
-    xTaskCreate(spp_heartbeat_task, "spp_heartbeat_task", 2048, NULL, 10, NULL);
+    xTaskCreate(spp_heartbeat_task, "spp_heartbeat_task", 4096, NULL, 10, NULL);
 #endif
 
     cmd_cmd_queue = xQueueCreate(10, sizeof(uint32_t));
@@ -779,18 +807,8 @@ void app_main(void)
         ESP_LOGE(GATTS_TABLE_TAG, "%s enable bluetooth failed: %s", __func__, esp_err_to_name(ret));
         return;
     }
-    //set rmt rx
-    rmt_channel_handle_t rx_chan = NULL;
-    rmt_rx_channel_config_t rx_chan_config = {
-    .clk_src = RMT_CLK_SRC_DEFAULT,   // 选择时钟源
-    .resolution_hz = 1 * 1000 * 1000, // 1 MHz 滴答分辨率，即 1 滴答 = 1 µs
-    .mem_block_symbols = 64,          // 内存块大小，即 64 * 4 = 256 字节
-    .gpio_num = 2,                    // GPIO 编号
-    .flags.invert_in = false,         // 不反转输入信号
-    .flags.with_dma = false,          // 不需要 DMA 后端
-    };
-    ESP_ERROR_CHECK(rmt_new_rx_channel(&rx_chan_config, &rx_chan));
-    //end set rmt rx
+
+    xTaskCreate(rc_task, "rc_task", 4096, NULL, 10, NULL);
 
     esp_ble_gatts_register_callback(gatts_event_handler);
     esp_ble_gap_register_callback(gap_event_handler);
