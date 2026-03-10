@@ -25,7 +25,9 @@
 // #include "hal/rmt_types.h"
 // #include "driver/rmt_rx.h"
 // #include "driver/rmt_encoder.h"
-#include "CRSF.h"
+
+// #include "CRSF.h"
+#define CRSF_ON 0
 
 #define GATTS_TABLE_TAG "GATTS_SPP_DEMO"
 
@@ -122,6 +124,12 @@ static spp_receive_data_buff_t SppRecvDataBuff = {
     .node_num = 0,
     .buff_size = 0,
     .first_node = NULL};
+/*
+ *
+ *
+ *
+ */
+#if define CRSF_ON
 
 crsf_config_t config = {
     .uart_num = UART_NUM_1,
@@ -129,6 +137,8 @@ crsf_config_t config = {
     .rx_pin = 46
     };
 crsf_channels_t channels = {0};
+
+#endif
 
 static void gatts_profile_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param);
 
@@ -462,6 +472,7 @@ void spp_heartbeat_task(void *arg)
         {
             while (1)
             {
+                #if define CRSF_ON
                 heartbeat_count_num++;
                 vTaskDelay(100 / portTICK_PERIOD_MS);
                 if ((heartbeat_count_num > 3) && (is_connected))
@@ -471,9 +482,11 @@ void spp_heartbeat_task(void *arg)
                 if (is_connected && enable_heart_ntf)
                 {
                     // esp_ble_gatts_send_indicate(spp_gatts_if, spp_conn_id, spp_handle_table[SPP_IDX_SPP_HEARTBEAT_VAL], sizeof(heartbeat_s), heartbeat_s, false);
+                    
                     CRSF_receive_channels(&channels);
                     uint16_t ch3 = channels.ch3;
                     printf("ch3: %d\n", ch3);
+                    
                     // // 直接通过 heartbeat 特征发送 2 字节数值
                     // uint8_t payload[2] = {
                     //     (uint8_t)(ch3 & 0xFF),
@@ -505,6 +518,7 @@ void spp_heartbeat_task(void *arg)
                 {
                     break;
                 }
+                #endif
             }
         }
     }
@@ -815,9 +829,9 @@ void app_main(void)
         ESP_LOGE(GATTS_TABLE_TAG, "%s enable bluetooth failed: %s", __func__, esp_err_to_name(ret));
         return;
     }
-
+    #if define CRSF_ON
     CRSF_init(&config);
-
+    #endif
     esp_ble_gatts_register_callback(gatts_event_handler);
     esp_ble_gap_register_callback(gap_event_handler);
     esp_ble_gatts_app_register(ESP_SPP_APP_ID);
