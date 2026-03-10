@@ -25,7 +25,7 @@
 // #include "hal/rmt_types.h"
 // #include "driver/rmt_rx.h"
 // #include "driver/rmt_encoder.h"
-#include "rc.h"
+#include "CRSF.h"
 
 #define GATTS_TABLE_TAG "GATTS_SPP_DEMO"
 
@@ -63,7 +63,7 @@ static QueueHandle_t cmd_cmd_queue = NULL;
 
 #ifdef SUPPORT_HEARTBEAT
 static QueueHandle_t cmd_heartbeat_queue = NULL;
-static uint8_t heartbeat_s[9] = {'E', 's', 'p', 'r', 'e', 's', 's', 'i', 'f'};
+static uint8_t heartbeat_s[9] = {'H', 'e', 'a', 'r', 't', 'b', 'e', 'a', 't'};
 static bool enable_heart_ntf = false;
 static uint8_t heartbeat_count_num = 0;
 #endif
@@ -123,15 +123,12 @@ static spp_receive_data_buff_t SppRecvDataBuff = {
     .buff_size = 0,
     .first_node = NULL};
 
-static rc_t rc_cfg = {
-    .channel = 4,
-    .gpio_num = 36,          // ESP32-S3 GPIO36 用作 PPM 输入
-    .clock_div = 20,         // 4 MHz 分辨率，提升采样精度
-    .mem_block_num = 1,
-    .ticks_thresh = 0,
-    .idle_threshold = 1000, // 约 帧间隔，防止帧被截断
-
-};
+crsf_config_t config = {
+    .uart_num = UART_NUM_1,
+    .tx_pin = 47,
+    .rx_pin = 46
+    };
+crsf_channels_t channels = {0};
 
 static void gatts_profile_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param);
 
@@ -334,23 +331,6 @@ static void print_write_buffer(void)
     }
 }
 
-static void rc_rx_task(void *arg)
-{
-    ESP_ERROR_CHECK(rc_start(&rc_cfg));
-    vTaskDelete(NULL);
-}
-
-static void rc_task(void *arg)
-{
-    ESP_ERROR_CHECK(rc_init(&rc_cfg));
-    xTaskCreate(rc_rx_task, "rc_rx_task", 4096, NULL, 9, NULL);
-
-    for (;;)
-    {
-        ESP_LOGI(GATTS_TABLE_TAG, "RC values: %d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20, t21, t22, t23, t24, t25, t26, t27, t28, t29, t30);
-        vTaskDelay(pdMS_TO_TICKS(100));
-    }
-}
 
 void uart_task(void *pvParameters)
 {
@@ -483,15 +463,43 @@ void spp_heartbeat_task(void *arg)
             while (1)
             {
                 heartbeat_count_num++;
-                vTaskDelay(500 / portTICK_PERIOD_MS);
+                vTaskDelay(100 / portTICK_PERIOD_MS);
                 if ((heartbeat_count_num > 3) && (is_connected))
                 {
                     // esp_ble_gap_disconnect(spp_remote_bda);
                 }
                 if (is_connected && enable_heart_ntf)
                 {
-                    esp_ble_gatts_send_indicate(spp_gatts_if, spp_conn_id, spp_handle_table[SPP_IDX_SPP_HEARTBEAT_VAL], sizeof(heartbeat_s), heartbeat_s, false);
-                                    
+                    // esp_ble_gatts_send_indicate(spp_gatts_if, spp_conn_id, spp_handle_table[SPP_IDX_SPP_HEARTBEAT_VAL], sizeof(heartbeat_s), heartbeat_s, false);
+                    CRSF_receive_channels(&channels);
+                    uint16_t ch3 = channels.ch3;
+                    printf("ch3: %d\n", ch3);
+                    // // 直接通过 heartbeat 特征发送 2 字节数值
+                    // uint8_t payload[2] = {
+                    //     (uint8_t)(ch3 & 0xFF),
+                    //     (uint8_t)((ch3 >> 8) & 0xFF)
+                    // };
+                    
+                    // esp_err_t err = esp_ble_gatts_send_indicate(
+                    //     spp_gatts_if,
+                    //     spp_conn_id,
+                    //     spp_handle_table[SPP_IDX_SPP_HEARTBEAT_VAL],
+                    //     sizeof(payload),
+                    //     payload,
+                    //     false
+                    // );                
+                    char buf[8];
+                    int len = snprintf(buf, sizeof(buf), "%u\n", (unsigned)ch3);
+                                
+                    esp_err_t err = esp_ble_gatts_send_indicate(
+                        spp_gatts_if,
+                        spp_conn_id,
+                        spp_handle_table[SPP_IDX_SPP_HEARTBEAT_VAL],
+                        len,
+                        (uint8_t *)buf,
+                        false
+                    );
+                    
                 }
                 else if (!is_connected)
                 {
@@ -808,7 +816,7 @@ void app_main(void)
         return;
     }
 
-    xTaskCreate(rc_task, "rc_task", 4096, NULL, 10, NULL);
+    CRSF_init(&config);
 
     esp_ble_gatts_register_callback(gatts_event_handler);
     esp_ble_gap_register_callback(gap_event_handler);
