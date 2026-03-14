@@ -26,8 +26,10 @@
 // #include "driver/rmt_rx.h"
 // #include "driver/rmt_encoder.h"
 
-// #include "CRSF.h"
-#define CRSF_ON 0
+#include "CRSF.h"
+#define CRSF_ON 
+
+// #include "MT6816_STD.h"
 
 #define GATTS_TABLE_TAG "GATTS_SPP_DEMO"
 
@@ -66,15 +68,13 @@ static QueueHandle_t cmd_cmd_queue = NULL;
 #ifdef SUPPORT_HEARTBEAT
 static QueueHandle_t cmd_heartbeat_queue = NULL;
 static uint8_t heartbeat_s[9] = {'H', 'e', 'a', 'r', 't', 'b', 'e', 'a', 't'};
-static bool enable_heart_ntf = false;
-static uint8_t heartbeat_count_num = 0;
+static volatile bool enable_heart_ntf = false;
+static volatile uint8_t heartbeat_count_num = 0;
 #endif
 
-static bool enable_data_ntf = false;
-static bool is_connected = false;
-static esp_bd_addr_t spp_remote_bda = {
-    0x0,
-};
+static volatile bool enable_data_ntf = false;
+static volatile bool is_connected = false;
+static esp_bd_addr_t spp_remote_bda = {0x0};
 
 static uint16_t spp_handle_table[SPP_IDX_NB];
 
@@ -124,14 +124,59 @@ static spp_receive_data_buff_t SppRecvDataBuff = {
     .node_num = 0,
     .buff_size = 0,
     .first_node = NULL};
+
+static uint8_t sbf2_seq = 0;
+
+static uint8_t sbf2_crc8(const uint8_t *data, size_t len)
+{
+    uint8_t crc = 0x00;
+    for (size_t i = 0; i < len; i++)
+    {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; bit++)
+        {
+            crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x07U) : (uint8_t)(crc << 1);
+        }
+    }
+
+    return crc;
+}
+
+static esp_err_t sbf2_send_frame(uint16_t ch1, uint16_t ch3, uint16_t ch6, uint8_t flags)
+{
+    if (!is_connected || !enable_data_ntf)
+    {
+        return ESP_FAIL;
+    }
+
+    uint8_t frame[11];
+    frame[0] = 0xA5;
+    frame[1] = sbf2_seq++;
+    frame[2] = (uint8_t)(ch1 & 0xFF);
+    frame[3] = (uint8_t)((ch1 >> 8) & 0xFF);
+    frame[4] = (uint8_t)(ch3 & 0xFF);
+    frame[5] = (uint8_t)((ch3 >> 8) & 0xFF);
+    frame[6] = (uint8_t)(ch6 & 0xFF);
+    frame[7] = (uint8_t)((ch6 >> 8) & 0xFF);
+    frame[8] = flags;
+    frame[9] = sbf2_crc8(&frame[1], 8); // CRC over seq..flags
+    frame[10] = 0x5A;
+
+    return esp_ble_gatts_send_indicate(
+        spp_gatts_if,
+        spp_conn_id,
+        spp_handle_table[SPP_IDX_SPP_DATA_NTY_VAL],
+        sizeof(frame),
+        frame,
+        false);
+}
 /*
  *
  *
  *
  */
-#if define CRSF_ON
-
-crsf_config_t config = {
+#ifdef CRSF_ON
+static crsf_config_t config = {
     .uart_num = UART_NUM_1,
     .tx_pin = 47,
     .rx_pin = 46
@@ -460,6 +505,28 @@ static void spp_uart_init(void)
     xTaskCreate(uart_task, "uTask", 2048, (void *)UART_NUM_0, 8, NULL);
 }
 
+#ifdef CRSF_ON
+static void sbf2_tx_task(void *arg)
+{
+    while (1)
+    {
+        vTaskDelay(15 / portTICK_PERIOD_MS);
+
+        if (!is_connected || !enable_data_ntf)
+        {
+            continue;
+        }
+
+        CRSF_receive_channels(&channels);
+        esp_err_t sbf_err = sbf2_send_frame(channels.ch1, channels.ch3, channels.ch6, 0x00);
+        if (sbf_err != ESP_OK)
+        {
+            ESP_LOGD(GATTS_TABLE_TAG, "SBF2 send failed: %s", esp_err_to_name(sbf_err));
+        }
+    }
+}
+#endif
+
 #ifdef SUPPORT_HEARTBEAT
 void spp_heartbeat_task(void *arg)
 {
@@ -472,7 +539,23 @@ void spp_heartbeat_task(void *arg)
         {
             while (1)
             {
-                #if define CRSF_ON
+                #ifdef MT6816_ON
+                vTaskDelay(100 / portTICK_PERIOD_MS);
+                if (is_connected && enable_heart_ntf)
+                {
+                    uint16_t a14 = 0;
+                    if (mt6816_read_angle14(&enc, &a14) == ESP_OK) {
+                    float angle_deg = mt6816_angle14_to_deg(a14);
+                    printf("angle14=%u, deg=%.2f\n", a14, angle_deg);
+                    }
+                    
+                }
+                else if (!is_connected)
+                {
+                    break;
+                }
+                #endif
+                #ifdef CRSF_ON
                 heartbeat_count_num++;
                 vTaskDelay(100 / portTICK_PERIOD_MS);
                 if ((heartbeat_count_num > 3) && (is_connected))
@@ -483,7 +566,6 @@ void spp_heartbeat_task(void *arg)
                 {
                     // esp_ble_gatts_send_indicate(spp_gatts_if, spp_conn_id, spp_handle_table[SPP_IDX_SPP_HEARTBEAT_VAL], sizeof(heartbeat_s), heartbeat_s, false);
                     
-                    CRSF_receive_channels(&channels);
                     uint16_t ch3 = channels.ch3;
                     printf("ch3: %d\n", ch3);
                     
@@ -551,6 +633,10 @@ static void spp_task_init(void)
 #ifdef SUPPORT_HEARTBEAT
     cmd_heartbeat_queue = xQueueCreate(10, sizeof(uint32_t));
     xTaskCreate(spp_heartbeat_task, "spp_heartbeat_task", 4096, NULL, 10, NULL);
+#endif
+
+#ifdef CRSF_ON
+    xTaskCreate(sbf2_tx_task, "sbf2_tx_task", 2048, NULL, 9, NULL);
 #endif
 
     cmd_cmd_queue = xQueueCreate(10, sizeof(uint32_t));
@@ -715,6 +801,8 @@ static void gatts_profile_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_
         enable_heart_ntf = false;
         heartbeat_count_num = 0;
 #endif
+        spp_conn_id = 0xffff;
+        sbf2_seq = 0;
         esp_ble_gap_start_advertising(&spp_adv_params);
         break;
     case ESP_GATTS_OPEN_EVT:
@@ -829,8 +917,13 @@ void app_main(void)
         ESP_LOGE(GATTS_TABLE_TAG, "%s enable bluetooth failed: %s", __func__, esp_err_to_name(ret));
         return;
     }
-    #if define CRSF_ON
+    #ifdef CRSF_ON
     CRSF_init(&config);
+    #endif
+    #ifdef MT6816_ON
+    ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &buscfg, SPI_DMA_CH_AUTO));
+    
+    ESP_ERROR_CHECK(mt6816_init(&enc, SPI2_HOST, PIN_NUM_CS, 100 * 1000)); // 2MHz 起步
     #endif
     esp_ble_gatts_register_callback(gatts_event_handler);
     esp_ble_gap_register_callback(gap_event_handler);

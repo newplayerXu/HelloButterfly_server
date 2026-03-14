@@ -11,5 +11,8 @@
   "idf.portWin": "COM3",
   "idf.openOcdConfigs": [
     "board/esp32s3-builtin.cfg"
-  ]
+  ],
+  "idf.espIdfPathWin": "f:\\ESP-IDF\\v5.5.2\\esp-idf",
+  "idf.toolsPathWin": "F:\\ESP-IDF\\Espressif\\tools",
+  "idf.pythonInstallPath": "F:\\ESP-IDF\\Espressif\\tools\\tools\\idf-python\\3.11.2\\python.exe"
 }
