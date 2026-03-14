@@ -142,7 +142,7 @@ static uint8_t sbf2_crc8(const uint8_t *data, size_t len)
     return crc;
 }
 
-static esp_err_t sbf2_send_frame(uint16_t ch1, uint16_t ch3, uint16_t ch6, uint8_t flags)
+static esp_err_t sbf2_send_frame(uint16_t ch1, uint16_t ch2, uint16_t ch3, uint8_t flags)
 {
     if (!is_connected || !enable_data_ntf)
     {
@@ -154,10 +154,10 @@ static esp_err_t sbf2_send_frame(uint16_t ch1, uint16_t ch3, uint16_t ch6, uint8
     frame[1] = sbf2_seq++;
     frame[2] = (uint8_t)(ch1 & 0xFF);
     frame[3] = (uint8_t)((ch1 >> 8) & 0xFF);
-    frame[4] = (uint8_t)(ch3 & 0xFF);
-    frame[5] = (uint8_t)((ch3 >> 8) & 0xFF);
-    frame[6] = (uint8_t)(ch6 & 0xFF);
-    frame[7] = (uint8_t)((ch6 >> 8) & 0xFF);
+    frame[4] = (uint8_t)(ch2 & 0xFF);
+    frame[5] = (uint8_t)((ch2 >> 8) & 0xFF);
+    frame[6] = (uint8_t)(ch3 & 0xFF);
+    frame[7] = (uint8_t)((ch3 >> 8) & 0xFF);
     frame[8] = flags;
     frame[9] = sbf2_crc8(&frame[1], 8); // CRC over seq..flags
     frame[10] = 0x5A;
@@ -518,7 +518,16 @@ static void sbf2_tx_task(void *arg)
         }
 
         CRSF_receive_channels(&channels);
-        esp_err_t sbf_err = sbf2_send_frame(channels.ch1, channels.ch3, channels.ch6, 0x00);
+        uint8_t flags = 0x00;
+        if (channels.ch6 >= 1550)
+        {
+            flags = 0x02;
+        }
+        else if (channels.ch6 >= 550)
+        {
+            flags = 0x01;
+        }
+        esp_err_t sbf_err = sbf2_send_frame(channels.ch1, channels.ch2, channels.ch3, flags);
         if (sbf_err != ESP_OK)
         {
             ESP_LOGD(GATTS_TABLE_TAG, "SBF2 send failed: %s", esp_err_to_name(sbf_err));
