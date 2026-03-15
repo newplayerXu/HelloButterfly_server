@@ -158,8 +158,8 @@ static esp_err_t sbf2_send_frame(uint16_t ch1, uint16_t ch2, uint16_t ch3, uint8
     frame[5] = (uint8_t)((ch2 >> 8) & 0xFF);
     frame[6] = (uint8_t)(ch3 & 0xFF);
     frame[7] = (uint8_t)((ch3 >> 8) & 0xFF);
-    frame[8] = flags;
-    frame[9] = sbf2_crc8(&frame[1], 8); // CRC over seq..flags
+    frame[8] =  sbf2_crc8(&frame[1], 7); // CRC over seq..flags
+    frame[9] =  flags;
     frame[10] = 0x5A;
 
     return esp_ble_gatts_send_indicate(
@@ -510,7 +510,7 @@ static void sbf2_tx_task(void *arg)
 {
     while (1)
     {
-        vTaskDelay(15 / portTICK_PERIOD_MS);
+        vTaskDelay(10 / portTICK_PERIOD_MS);
 
         if (!is_connected || !enable_data_ntf)
         {
